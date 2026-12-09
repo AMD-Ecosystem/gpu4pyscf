@@ -28,8 +28,7 @@ import numpy as np
 import cupy as cp
 from pyscf import lib
 from pyscf.pbc.lib.kpts_helper import is_zero
-from gpu4pyscf.pbc.df.ft_ao import (
-    FTOpt, libpbc, COMPLEX_GEMM_MAX_N, complex_gemm_blocks)
+from gpu4pyscf.pbc.df.ft_ao import FTOpt, libpbc
 from gpu4pyscf.pbc.df.int3c2e import _scale_diagonal
 from gpu4pyscf.pbc.df.fft_jk import (
     _format_dms, _format_jks, _ewald_exxdiv_for_G0, _factorize_dm, _format_kpts_band)
@@ -621,13 +620,7 @@ def get_ek_derivatives(mydf, dm, kpts=None, exxdiv=None,
             # This is also the FT at (-Gv, -kpt) with sampling -kpts.
 
             if is_gamma_point:
-                if COMPLEX_GEMM_MAX_N is not None and nao*nGv > COMPLEX_GEMM_MAX_N:
-                    tmp = cp.empty((n_dm, nao, nao, nGv), dtype=np.result_type(dms, pqG_conj))
-                    for g0, g1 in lib.prange(0, nGv, COMPLEX_GEMM_MAX_N // nao):
-                        contract('sjk,lkg->sjlg', dms[:,0], pqG_conj[0,:,:,g0:g1],
-                                 out=tmp[:,:,:,g0:g1])
-                else:
-                    tmp = contract('sjk,lkg->sjlg', dms[:,0], pqG_conj[0])
+                tmp = contract('sjk,lkg->sjlg', dms[:,0], pqG_conj[0])
                 dm_vG = contract('sjlg,sli->jig', tmp, dms[:,0])
                 vkG = cp.einsum('pqg,qpg->g', dm_vG, pqG[0]).real
                 if ft_opt.permutation_symmetry:
@@ -661,35 +654,17 @@ def get_ek_derivatives(mydf, dm, kpts=None, exxdiv=None,
                 # conjugation to the previous case.
                 idx = np.empty_like(ki_idx)
                 idx[kj_idx] = ki_idx
-                if COMPLEX_GEMM_MAX_N is not None and nao*nGv > COMPLEX_GEMM_MAX_N:
-                    dm_k = cp.empty((n_dm, nkpts, nao, nao, nGv), dtype=np.result_type(dms, pqG_conj))
-                    for g0, g1 in lib.prange(0, nGv, COMPLEX_GEMM_MAX_N // nao):
-                        contract('snjk,nlkg->snjlg', dms, pqG_conj[:,:,:,g0:g1],
-                                 out=dm_k[:,:,:,:,g0:g1])
-                else:
-                    dm_k = contract('snjk,nlkg->snjlg', dms, pqG_conj)
+                dm_k = contract('snjk,nlkg->snjlg', dms, pqG_conj)
                 dm_k = contract('snjlg,snli->njig', dm_k, dms[:,idx])
+                dm_vG = contract('Lk,kjig->Ljig', expLk, dm_k)
                 # With permutation symmetry, the kernel processes one generated-shell
                 # triangle and full generated-shell diagonal blocks. The exchanged
                 # contribution is folded into these blocks using
                 #     nijG = contract('Ln,jLiG->nijG', expLk[:,ki_idx].conj(), qLpG)
                 # TODO: the two types of transformation likely produce the same
                 # output. Removing the following transformation if this is true.
-                if COMPLEX_GEMM_MAX_N is not None and nao*nao*nGv > COMPLEX_GEMM_MAX_N:
-                    blocks = list(complex_gemm_blocks(nao, nao, nGv))
-                    dm_vG = cp.empty((len(expLk), nao, nao, nGv), dtype=dm_k.dtype)
-                    for j0, j1, g0, g1 in blocks:
-                        contract('Lk,kjig->Ljig', expLk, dm_k[:,j0:j1,:,g0:g1],
-                                 out=dm_vG[:,j0:j1,:,g0:g1])
-                    if ft_opt.permutation_symmetry:
-                        expLk_conj = expLk[:,idx].conj()
-                        for j0, j1, g0, g1 in blocks:
-                            contract('Lk,kjig->Lijg', expLk_conj, dm_k[:,j0:j1,:,g0:g1],
-                                     beta=1, out=dm_vG[:,:,j0:j1,g0:g1])
-                else:
-                    dm_vG = contract('Lk,kjig->Ljig', expLk, dm_k)
-                    if ft_opt.permutation_symmetry:
-                        dm_vG += contract('Lk,kjig->Lijg', expLk[:,idx].conj(), dm_k)
+                if ft_opt.permutation_symmetry:
+                    dm_vG += contract('Lk,kjig->Lijg', expLk[:,idx].conj(), dm_k)
                 vkG = cp.einsum('njig,nijg->g', dm_k, pqG).real
             tmp = cp.einsum('xyg,g->xy', wcoulG_1[:,:,p0:p1], vkG)
             if swap_2e:
