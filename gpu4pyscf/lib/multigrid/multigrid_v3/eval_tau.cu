@@ -17,8 +17,6 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
-#include <cuda.h>
-#include <cuda_runtime.h>
 #include "gvhf-rys/vhf.cuh"
 #include "constant_objects.cuh"
 #include "cartesian.cuh"
@@ -269,8 +267,8 @@ for (int tile_id = tile_id0; tile_id < min(tile_id0+tiles_per_block, ntiles); ti
                             val *= gaussian_xyz;
                         }
                         for (int offset = MGRID_SUBGROUP_SIZE/2; offset > 0; offset >>= 1) {
-                            rho += __shfl_down_sync(__activemask(), rho, offset, MGRID_SUBGROUP_SIZE);
-                            val += __shfl_down_sync(__activemask(), val, offset, MGRID_SUBGROUP_SIZE);
+                            rho += __shfl_down_sync(MGRID_FULL_MASK, rho, offset, MGRID_SUBGROUP_SIZE);
+                            val += __shfl_down_sync(MGRID_FULL_MASK, val, offset, MGRID_SUBGROUP_SIZE);
                         }
                         if (lane == 0) {
                             int abc_index = a_index * TILE*TILE + b_index*TILE + c_index;

@@ -360,6 +360,7 @@ def _vv10nlc(rho_drho, coords, weights, nlc_pars):
     coords = cupy.ascontiguousarray(coords[rho_nonzero_mask])
     weights = weights[rho_nonzero_mask]
     ngrids = coords.shape[0]
+    assert ngrids > 0
 
     nabla_rho_i = rho_drho[1:4, rho_nonzero_mask]
     gamma_i = batched_vec_norm2(nabla_rho_i.T)
@@ -1820,8 +1821,13 @@ def eval_xc_eff(ni, xc_code, rho, deriv=1, omega=None, xctype=None,
                 out[m] = cupy.zeros([2,1]*m + [ngrids])
         return out
 
-    # Fall back to the libxc library provided by PySCF, evaluate xc on CPUs
-    if not all(x.on_gpu for x, w in xcfuns):
+    # Fall back to the libxc library provided by PySCF, evaluate xc on CPUs.
+    # Either the functional has no device implementation, or the requested
+    # derivative order is beyond what the device library supports (the SYCL
+    # ExchCXX shim stops at fxc; CUDA libxc reports no limit).
+    max_deriv = libxc.MAX_DERIV_ORDER
+    if (not all(x.on_gpu for x, w in xcfuns)
+            or (max_deriv is not None and deriv > max_deriv)):
         ni_cpu = ni.to_cpu()
         ret = ni_cpu.eval_xc_eff(xc_code, rho.get(), deriv, omega=omega, xctype=xctype)
         for i in range(deriv+1):
