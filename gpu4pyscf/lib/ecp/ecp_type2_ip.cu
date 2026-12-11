@@ -149,6 +149,69 @@ void type2_cart_ip1_general(double *gctr,
     return;
 }
 
+__global__
+void type2_cart_ip1_lowmem(double *gctr,
+                const int LI, const int LJ, const int LC,
+                const int *ao_loc, const int nao,
+                const int *tasks, const int ntasks,
+                const int *ecpbas, const int *ecploc,
+                const int *atm, const int *bas, const double *env,
+                double *work, const int work_size)
+{
+    setup_context();
+    double *omega = work + (size_t)blockIdx_x * work_size;
+    DECLARE_SHARED(double, gctr_smem, [NF_MAX*NF_MAX*3]);
+    constexpr int NFI_MAX = (AO_LMAX+2)*(AO_LMAX+3)/2;
+    constexpr int NFJ_MAX = (AO_LMAX+1)*(AO_LMAX+2)/2;
+    DECLARE_SHARED(double, buf, [NFI_MAX*NFJ_MAX]);
+
+    for (int task_id = blockIdx_x; task_id < ntasks; task_id += gridDim_x){
+        const int ish = tasks[task_id];
+        const int jsh = tasks[task_id + ntasks];
+        const int ksh = tasks[task_id + 2*ntasks];
+        const int ioff = ao_loc[ish];
+        const int joff = ao_loc[jsh];
+        const int ecp_id = ecpbas[ECP_ATOM_ID+ecploc[ksh]*BAS_SLOTS];
+        double *pgctr = gctr + 3*ecp_id*nao*nao + ioff*nao + joff;
+
+        for (int ij = threadIdx_x; ij < NF_MAX*NF_MAX*3; ij+=blockDim_x){
+            gctr_smem[ij] = 0.0;
+        }
+        __syncthreads();
+
+        type2_cart_kernel_lowmem<1,0>(
+            buf, LI+1, LJ, LC,
+            ish, jsh, ksh,
+            ecpbas, ecploc,
+            atm, bas, env, omega);
+        _li_down(gctr_smem, buf, LI, LJ);
+        __syncthreads();
+        if (LI > 0){
+            type2_cart_kernel_lowmem<0,0>(
+                buf, LI-1, LJ, LC,
+                ish, jsh, ksh,
+                ecpbas, ecploc,
+                atm, bas, env, omega);
+            _li_up(gctr_smem, buf, LI, LJ);
+            __syncthreads();
+        }
+
+        const int nfi = (LI+1) * (LI+2) / 2;
+        const int nfj = (LJ+1) * (LJ+2) / 2;
+        for (int ij = threadIdx_x; ij < nfi*nfj; ij+=blockDim_x){
+            const int i = ij%nfi;
+            const int j = ij/nfi;
+            double *gx = pgctr;
+            double *gy = pgctr +   nao*nao;
+            double *gz = pgctr + 2*nao*nao;
+            atomicAdd(gx + i*nao + j, gctr_smem[ij]);
+            atomicAdd(gy + i*nao + j, gctr_smem[ij+nfi*nfj]);
+            atomicAdd(gz + i*nao + j, gctr_smem[ij+2*nfi*nfj]);
+        }
+        __syncthreads();
+    }
+}
+
 int ECP_type2_ip_cart(double *gctr,
             const int *ao_loc, const int nao,
             const int *tasks, const int ntasks,
@@ -202,8 +265,14 @@ int ECP_type2_ip_cart(double *gctr,
             dynamic_smem_size*sizeof(double));
 
         if (err != cudaSuccess) {
-            fprintf(stderr, "CUDA Error in cudaFuncSetAttribute %s (li,lj,lc = %d,%d,%d): %s\n", __func__, li,lj,lc, cudaGetErrorString(err));
-            return 1;
+            // More shared memory than a block can have on this device
+            cudaGetLastError();
+            return type2_launch_lowmem<type2_cart_ip1_lowmem>(__func__,
+                gctr, li, lj, lc,
+                type2_lowmem_smem_size(li+1, lj, lc),
+                type2_lowmem_work_size(li+1, lj, lc),
+                ao_loc, nao, tasks, ntasks,
+                ecpbas, ecploc, atm, bas, env, stream);
         }
 
         LAUNCH_KERNEL((type2_cart_ip1_general), blocks, threads, dynamic_smem_size*sizeof(double), stream,

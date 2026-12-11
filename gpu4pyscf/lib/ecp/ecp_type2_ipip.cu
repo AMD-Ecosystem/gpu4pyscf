@@ -181,6 +181,159 @@ void type2_cart_ipvip(double *gctr,
     return;
 }
 
+__global__
+void type2_cart_ipipv_lowmem(double *gctr,
+                const int LI, const int LJ, const int LC,
+                const int *ao_loc, const int nao,
+                const int *tasks, const int ntasks,
+                const int *ecpbas, const int *ecploc,
+                const int *atm, const int *bas, const double *env,
+                double *work, const int work_size)
+{
+    setup_context();
+    double *omega = work + (size_t)blockIdx_x * work_size;
+    constexpr int nfi2_max = (AO_LMAX+3)*(AO_LMAX+4)/2;
+    constexpr int nfi1_max = (AO_LMAX+2)*(AO_LMAX+3)/2;
+    constexpr int nfj_max = (AO_LMAX+1)*(AO_LMAX+2)/2;
+    DECLARE_SHARED(double, buf1, [nfi2_max*nfj_max]);
+    DYNAMIC_SHARED_PTR(double, smem);
+    double *buf = smem;
+
+    for (int task_id = blockIdx_x; task_id < ntasks; task_id += gridDim_x){
+        const int ish = tasks[task_id];
+        const int jsh = tasks[task_id + ntasks];
+        const int ksh = tasks[task_id + 2*ntasks];
+
+        const int ioff = ao_loc[ish];
+        const int joff = ao_loc[jsh];
+        const int ecp_id = ecpbas[ECP_ATOM_ID+ecploc[ksh]*BAS_SLOTS];
+        double *pgctr = gctr + ioff*nao + joff + 9*ecp_id*nao*nao;
+
+        type2_cart_kernel_lowmem<2,0>(
+            buf1, LI+2, LJ, LC,
+            ish, jsh, ksh,
+            ecpbas, ecploc,
+            atm, bas, env, omega);
+
+        set_shared_memory(buf, 3*nfi1_max*nfj_max);
+        _li_down(buf, buf1, LI+1, LJ);
+        __syncthreads();
+        _li_down_and_write(pgctr, buf, LI, LJ, nao);
+        __syncthreads();
+
+        type2_cart_kernel_lowmem<1,0>(
+            buf1, LI, LJ, LC,
+            ish, jsh, ksh,
+            ecpbas, ecploc,
+            atm, bas, env, omega);
+        set_shared_memory(buf, 3*nfi1_max*nfj_max);
+        _li_up(buf, buf1, LI+1, LJ);
+        __syncthreads();
+        _li_down_and_write(pgctr, buf, LI, LJ, nao);
+        __syncthreads();
+
+        if (LI > 0){
+            set_shared_memory(buf, 3*nfi1_max*nfj_max);
+            _li_down(buf, buf1, LI-1, LJ);
+            __syncthreads();
+            _li_up_and_write(pgctr, buf, LI, LJ, nao);
+            __syncthreads();
+            if (LI > 1){
+                type2_cart_kernel_lowmem<0,0>(
+                    buf1, LI-2, LJ, LC,
+                    ish, jsh, ksh,
+                    ecpbas, ecploc,
+                    atm, bas, env, omega);
+                set_shared_memory(buf, 3*nfi1_max*nfj_max);
+                _li_up(buf, buf1, LI-1, LJ);
+                __syncthreads();
+                _li_up_and_write(pgctr, buf, LI, LJ, nao);
+            }
+        }
+        __syncthreads();
+    }
+}
+
+__global__
+void type2_cart_ipvip_lowmem(double *gctr,
+                const int LI, const int LJ, const int LC,
+                const int *ao_loc, const int nao,
+                const int *tasks, const int ntasks,
+                const int *ecpbas, const int *ecploc,
+                const int *atm, const int *bas, const double *env,
+                double *work, const int work_size)
+{
+    setup_context();
+    double *omega = work + (size_t)blockIdx_x * work_size;
+    constexpr int nfi_max = (AO_LMAX+1)*(AO_LMAX+2)/2;
+    constexpr int nfi1_max = (AO_LMAX+2)*(AO_LMAX+3)/2;
+    constexpr int nfj1_max = (AO_LMAX+2)*(AO_LMAX+3)/2;
+    DECLARE_SHARED(double, buf1, [nfi1_max*nfj1_max]);
+    DYNAMIC_SHARED_PTR(double, smem);
+    double *buf = smem;
+
+    for (int task_id = blockIdx_x; task_id < ntasks; task_id += gridDim_x){
+        const int ish = tasks[task_id];
+        const int jsh = tasks[task_id + ntasks];
+        const int ksh = tasks[task_id + 2*ntasks];
+
+        const int ioff = ao_loc[ish];
+        const int joff = ao_loc[jsh];
+        const int ecp_id = ecpbas[ECP_ATOM_ID+ecploc[ksh]*BAS_SLOTS];
+        double *pgctr = gctr + ioff*nao + joff + 9*ecp_id*nao*nao;
+
+        type2_cart_kernel_lowmem<1,1>(
+            buf1, LI+1, LJ+1, LC,
+            ish, jsh, ksh,
+            ecpbas, ecploc,
+            atm, bas, env, omega);
+
+        set_shared_memory(buf, 3*nfi_max*nfj1_max);
+        _li_down(buf, buf1, LI, LJ+1);
+        __syncthreads();
+        _lj_down_and_write(pgctr, buf, LI, LJ, nao);
+        __syncthreads();
+        if (LI > 0){
+            type2_cart_kernel_lowmem<0,1>(
+                buf1, LI-1, LJ+1, LC,
+                ish, jsh, ksh,
+                ecpbas, ecploc,
+                atm, bas, env, omega);
+            set_shared_memory(buf, 3*nfi_max*nfj1_max);
+            _li_up(buf, buf1, LI, LJ+1);
+            __syncthreads();
+            _lj_down_and_write(pgctr, buf, LI, LJ, nao);
+            __syncthreads();
+        }
+
+        if (LJ > 0){
+            type2_cart_kernel_lowmem<1,0>(
+                buf1, LI+1, LJ-1, LC,
+                ish, jsh, ksh,
+                ecpbas, ecploc,
+                atm, bas, env, omega);
+            set_shared_memory(buf, 3*nfi_max*nfj1_max);
+            _li_down(buf, buf1, LI, LJ-1);
+            __syncthreads();
+            _lj_up_and_write(pgctr, buf, LI, LJ, nao);
+            __syncthreads();
+            if (LI > 0){
+                type2_cart_kernel_lowmem<0,0>(
+                    buf1, LI-1, LJ-1, LC,
+                    ish, jsh, ksh,
+                    ecpbas, ecploc,
+                    atm, bas, env, omega);
+                set_shared_memory(buf, 3*nfi_max*nfj1_max);
+                _li_up(buf, buf1, LI, LJ-1);
+                __syncthreads();
+                _lj_up_and_write(pgctr, buf, LI, LJ, nao);
+                __syncthreads();
+            }
+        }
+        __syncthreads();
+    }
+}
+
 int ECP_type2_ipipv_cart(double *gctr,
             const int *ao_loc, const int nao,
             const int *tasks, const int ntasks,
@@ -220,8 +373,14 @@ int ECP_type2_ipipv_cart(double *gctr,
                                      cudaFuncAttributeMaxDynamicSharedMemorySize,
                                      dynamic_smem_size*sizeof(double));
     if (err != cudaSuccess) {
-        fprintf(stderr, "CUDA Error in cudaFuncSetAttribute %s (li,lj,lc = %d,%d,%d): %s\n", __func__, li,lj,lc, cudaGetErrorString(err));
-        return 1;
+        // More shared memory than a block can have on this device
+        cudaGetLastError();
+        return type2_launch_lowmem<type2_cart_ipipv_lowmem>(__func__,
+            gctr, li, lj, lc,
+            max(type2_lowmem_smem_size(li+2, lj, lc), 3*NF1_MAX*NF0_MAX),
+            type2_lowmem_work_size(li+2, lj, lc),
+            ao_loc, nao, tasks, ntasks,
+            ecpbas, ecploc, atm, bas, env, stream);
     }
 
     LAUNCH_KERNEL((type2_cart_ipipv), blocks, threads, dynamic_smem_size*sizeof(double), stream,
@@ -273,8 +432,14 @@ int ECP_type2_ipvip_cart(double *gctr,
         cudaFuncAttributeMaxDynamicSharedMemorySize,
         dynamic_smem_size*sizeof(double));
     if (err != cudaSuccess) {
-        fprintf(stderr, "CUDA Error in cudaFuncSetAttribute %s (li,lj,lc = %d,%d,%d): %s\n", __func__, li,lj,lc, cudaGetErrorString(err));
-        return 1;
+        // More shared memory than a block can have on this device
+        cudaGetLastError();
+        return type2_launch_lowmem<type2_cart_ipvip_lowmem>(__func__,
+            gctr, li, lj, lc,
+            max(type2_lowmem_smem_size(li+1, lj+1, lc), 3*NF0_MAX*NF1_MAX),
+            type2_lowmem_work_size(li+1, lj+1, lc),
+            ao_loc, nao, tasks, ntasks,
+            ecpbas, ecploc, atm, bas, env, stream);
     }
 
     LAUNCH_KERNEL((type2_cart_ipvip), blocks, threads, dynamic_smem_size*sizeof(double), stream,
