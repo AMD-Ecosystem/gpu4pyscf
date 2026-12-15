@@ -296,8 +296,8 @@ void type2_cart_kernel_lowmem(double *gctr,
     double* omegai = omega;
     double* omegaj = omegai + type2_omega_size(LI, LC);
 
-    type2_facs_omega(omegai, LI, LC, rca);
-    type2_facs_omega(omegaj, LJ, LC, rcb);
+    type2_facs_omega<1>(omegai, LI, LC, rca);
+    type2_facs_omega<1>(omegaj, LJ, LC, rcb);
     __syncthreads();
 
     double* rad_all = smem;
@@ -405,11 +405,11 @@ static int type2_launch_lowmem(const char *name,
 
     int device;
     cudaDeviceProp prop;
-    cudaGetDevice(&device);
-    cudaGetDeviceProperties(&prop, device);
+    (void)cudaGetDevice(&device);
+    (void)cudaGetDeviceProperties(&prop, device);
     const int nblocks = min(ntasks, 2*prop.multiProcessorCount);
     double *work = NULL;
-    cudaMalloc((void **)&work, (size_t)nblocks * work_size * sizeof(double));
+    (void)cudaMalloc((void **)&work, (size_t)nblocks * work_size * sizeof(double));
     if (work == NULL) {
         fprintf(stderr, "CUDA Error in %s (li,lj,lc = %d,%d,%d): cannot allocate the workspace\n", name, li,lj,lc);
         return 1;
@@ -423,8 +423,8 @@ static int type2_launch_lowmem(const char *name,
         atm, bas, env,
         work, work_size);
     err = cudaGetLastError();
-    cudaStreamSynchronize(stream);
-    cudaFree(work);
+    (void)cudaStreamSynchronize(stream);
+    (void)cudaFree(work);
     if (err != cudaSuccess) {
         fprintf(stderr, "CUDA Error in %s (li,lj,lc = %d,%d,%d): %s\n", name, li,lj,lc, cudaGetErrorString(err));
         return 1;

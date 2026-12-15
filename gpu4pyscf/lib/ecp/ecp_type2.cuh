@@ -53,7 +53,7 @@ void type2_facs_rad(double* facs, const int LIC, const int np, const double rca,
     }
 }
 
-__device__
+template <int = 0> __device__
 static void type2_facs_omega(double* __restrict__ omega, const int LI, const int LC, double *r){
     setup_context();
     double unitr[3];

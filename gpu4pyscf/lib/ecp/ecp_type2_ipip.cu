@@ -374,7 +374,7 @@ int ECP_type2_ipipv_cart(double *gctr,
                                      dynamic_smem_size*sizeof(double));
     if (err != cudaSuccess) {
         // More shared memory than a block can have on this device
-        cudaGetLastError();
+        (void)cudaGetLastError();
         return type2_launch_lowmem<type2_cart_ipipv_lowmem>(__func__,
             gctr, li, lj, lc,
             max(type2_lowmem_smem_size(li+2, lj, lc), 3*NF1_MAX*NF0_MAX),
@@ -433,7 +433,7 @@ int ECP_type2_ipvip_cart(double *gctr,
         dynamic_smem_size*sizeof(double));
     if (err != cudaSuccess) {
         // More shared memory than a block can have on this device
-        cudaGetLastError();
+        (void)cudaGetLastError();
         return type2_launch_lowmem<type2_cart_ipvip_lowmem>(__func__,
             gctr, li, lj, lc,
             max(type2_lowmem_smem_size(li+1, lj+1, lc), 3*NF0_MAX*NF1_MAX),

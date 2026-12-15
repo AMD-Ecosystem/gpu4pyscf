@@ -266,7 +266,7 @@ int ECP_type2_ip_cart(double *gctr,
 
         if (err != cudaSuccess) {
             // More shared memory than a block can have on this device
-            cudaGetLastError();
+            (void)cudaGetLastError();
             return type2_launch_lowmem<type2_cart_ip1_lowmem>(__func__,
                 gctr, li, lj, lc,
                 type2_lowmem_smem_size(li+1, lj, lc),
