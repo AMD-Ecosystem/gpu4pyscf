@@ -404,10 +404,10 @@ static int type2_launch_lowmem(const char *name,
     }
 
     int device;
-    cudaDeviceProp prop;
     (void)cudaGetDevice(&device);
-    (void)cudaGetDeviceProperties(&prop, device);
-    const int nblocks = min(ntasks, 2*prop.multiProcessorCount);
+    int workers;
+    (void)cudaDeviceGetAttribute(&workers, cudaDevAttrMultiProcessorCount, device);
+    const int nblocks = min(ntasks, 2*workers);
     double *work = NULL;
     (void)cudaMalloc((void **)&work, (size_t)nblocks * work_size * sizeof(double));
     if (work == NULL) {
